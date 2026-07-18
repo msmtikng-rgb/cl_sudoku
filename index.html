@@ -1,0 +1,834 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>数独</title>
+<style>
+  :root{
+    --ink:#14120f;
+    --paper:#e4ddcc;        /* 地。真っ白を避けてグレアを抑える */
+    --paper-2:#f6f3ea;      /* 盤面。紙より明るいが白ではない */
+    --rule:#14120f;         /* 罫線は黒に近づけて輪郭を強く */
+    --given:#000000;        /* 最初から入っている数字 */
+    --entry:#0b3f8f;        /* 自分で入れた数字（濃い青） */
+    --error:#b0140a;        /* 間違い（濃い赤） */
+    --aid:#125027;          /* ヒント（濃い緑） */
+    --hint:#5c5548;         /* メモの数字 */
+    --sel:#f2d98a;          /* 選択中のマス（黄） */
+    --peer:#ded6c2;         /* 同じ行・列・ブロック */
+    --same:#c3d9ea;         /* 同じ数字 */
+
+    /* マスの大きさ。画面の高さに収まる範囲で、できるだけ大きく。
+       上下の余白とタイトルで約130px使うので、残りを9で割る。上限62px・下限46px。 */
+    --cell:clamp(46px, min(6.2vw, (100vh - 130px) / 9), 62px);
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{
+    background:var(--paper);
+    color:var(--ink);
+    font-family:"Yu Gothic UI","Meiryo","Hiragino Kaku Gothic ProN",system-ui,sans-serif;
+    font-size:17px;
+    display:flex;flex-direction:column;align-items:center;
+    padding:40px 20px 24px;
+    min-height:100%;
+  }
+
+  header{
+    display:flex;align-items:center;justify-content:center;gap:20px;
+    margin-bottom:24px;
+  }
+  h1{
+    font-size:26px;
+    font-weight:700;letter-spacing:.18em;
+    text-indent:.18em;
+    line-height:1.1;
+  }
+  #help{padding:8px 16px;font-size:16px}
+
+  main{
+    display:flex;align-items:flex-start;gap:28px;
+  }
+  aside{
+    display:flex;flex-direction:column;gap:14px;
+    width:270px;
+  }
+
+  .bar{
+    display:grid;grid-template-columns:1fr 1fr;gap:8px;
+  }
+  .bar #new,.bar #reveal{grid-column:span 1}
+  select,button{
+    font:inherit;font-size:16px;font-weight:600;
+    background:var(--paper-2);
+    color:var(--ink);
+    border:2px solid var(--rule);
+    border-radius:4px;
+    padding:10px 8px;
+    cursor:pointer;
+    transition:background .12s;
+  }
+  select{grid-column:span 2}
+  select:hover,button:hover{background:#fffdf6}
+  button:active{transform:translateY(1px)}
+  button:disabled{opacity:.55;cursor:default}
+  button:focus-visible,select:focus-visible,#board td:focus-visible{
+    outline:4px solid #b0140a;outline-offset:2px;
+  }
+
+  .meta{
+    display:grid;grid-template-columns:1fr 1fr;gap:6px 10px;
+    background:var(--paper-2);
+    border:2px solid var(--rule);border-radius:4px;
+    padding:10px 12px;
+  }
+  .meta div{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+  .meta .k{font-size:14px;color:#4a453c;font-weight:600}
+  .meta b{font-size:19px;font-variant-numeric:tabular-nums}
+
+  #board{
+    border-collapse:collapse;
+    background:var(--paper-2);
+    box-shadow:0 3px 0 rgba(0,0,0,.18);
+  }
+  #board td{
+    /* 画面の高さに合わせて自動で縮む。スクロールを出さないための要 */
+    width:var(--cell);
+    height:var(--cell);
+    border:1px solid #8f887a;
+    text-align:center;vertical-align:middle;
+    font-family:inherit;
+    font-size:calc(var(--cell) * .58);
+    line-height:1;
+    cursor:pointer;
+    user-select:none;
+    position:relative;
+    transition:background .1s;
+  }
+  #board tr:nth-child(3n) td{border-bottom:4px solid var(--rule)}
+  #board td:nth-child(3n){border-right:4px solid var(--rule)}
+  #board tr:first-child td{border-top:4px solid var(--rule)}
+  #board td:first-child{border-left:4px solid var(--rule)}
+
+  /* 色だけに頼らず、太さ・字体・下線でも区別する */
+  #board td.given{color:var(--given);font-weight:700}
+  #board td.entry{color:var(--entry);font-weight:500}
+  #board td.bad{
+    color:var(--error);background:#f6d5d2;font-weight:700;
+    text-decoration:line-through;text-decoration-thickness:3px;
+  }
+  #board td.aid{
+    color:var(--aid);font-weight:600;
+    text-decoration:underline;text-decoration-thickness:3px;
+    text-underline-offset:3px;
+  }
+  #board td.peer{background:var(--peer)}
+  #board td.same{background:var(--same)}
+  #board td.sel{background:var(--sel);box-shadow:inset 0 0 0 3px #b0140a}
+  #board td.done{animation:pop .4s ease both}
+  @keyframes pop{50%{transform:scale(1.14)}}
+  #board td.reveal{animation:glow .8s ease both}
+  @keyframes glow{0%{background:#8fd4a8}100%{background:transparent}}
+
+  .notes{
+    position:absolute;inset:3px;
+    display:grid;grid-template:repeat(3,1fr)/repeat(3,1fr);
+    font-family:inherit;
+    font-size:calc(var(--cell) * .24);font-weight:600;color:var(--hint);
+    pointer-events:none;line-height:1;
+  }
+  .notes span{display:flex;align-items:center;justify-content:center}
+
+  .pad{
+    display:grid;grid-template-columns:repeat(3,1fr);
+    gap:8px;
+  }
+  .pad button{
+    font-size:28px;font-weight:600;padding:10px 0;
+  }
+  .pad .wide{grid-column:span 3;font-size:16px;padding:10px 0}
+  .pad button.on{background:var(--rule);color:var(--paper-2)}
+  .pad button.used{
+    background:#c9c2b2;
+    color:#4f4940;
+    border-color:#4f4940;
+    text-decoration:line-through;
+    text-decoration-thickness:3px;
+  }
+  .pad button.used:hover{background:#d2cbbb}
+
+  .msg{
+    font-size:16px;min-height:3.4em;
+    font-weight:600;line-height:1.5;
+  }
+  .msg.err{color:var(--error)}
+
+  /* 勝利画面 */
+  .veil{
+    position:fixed;inset:0;background:rgba(28,26,23,.86);
+    display:none;align-items:center;justify-content:center;
+    padding:32px 20px;z-index:10;
+  }
+  .veil.show{display:flex;animation:fade .35s ease both}
+  @keyframes fade{from{opacity:0}}
+  .card{
+    background:var(--paper-2);border:3px solid var(--rule);
+    padding:26px;max-width:460px;width:100%;text-align:center;
+    border-radius:6px;
+  }
+  .card h2{
+    font-weight:700;
+    letter-spacing:.15em;text-indent:.15em;font-size:30px;
+    border-bottom:3px solid var(--rule);padding-bottom:10px;margin-bottom:16px;
+  }
+  #reward{
+    width:100%;max-height:44vh;object-fit:contain;
+    border:2px solid #8f887a;background:#fff;
+    display:block;margin:0 auto 16px;
+  }
+  .stat{font-size:17px;color:#3d382f;margin-bottom:18px;font-weight:600;line-height:1.7}
+
+  /* --- 降参の確認 --- */
+  .card.ask{max-width:420px}
+  .askmsg{font-size:18px;line-height:1.8;margin-bottom:22px}
+  .askbtns{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .askbtns button{font-size:18px;padding:14px 0}
+  #askyes{background:#b0140a;color:#fff;border-color:#7d0d06}
+  #askyes:hover{background:#c8180c}
+
+  /* --- 遊び方 --- */
+  .card.help{max-width:760px;text-align:left}
+  .card.help h2{text-align:center;font-size:32px}
+  .doc{
+    max-height:64vh;overflow-y:auto;
+    padding-right:14px;margin-bottom:18px;
+    line-height:2;font-size:20px;
+  }
+  .doc h3{
+    font-size:24px;margin:26px 0 10px;
+    border-left:8px solid var(--rule);padding-left:12px;
+  }
+  .doc h3:first-child{margin-top:0}
+  .doc p{margin-bottom:14px}
+  /* スクロールバーを太くして掴みやすく */
+  .doc::-webkit-scrollbar{width:16px}
+  .doc::-webkit-scrollbar-track{background:#e4ddcc;border-radius:8px}
+  .doc::-webkit-scrollbar-thumb{background:#7d7466;border-radius:8px;border:3px solid #e4ddcc}
+  .doc::-webkit-scrollbar-thumb:hover{background:#5c5548}
+  #helpclose{font-size:19px;padding:13px 40px}
+  .legend{border-collapse:collapse;margin:12px 0 16px}
+  .legend td{padding:7px 14px 7px 0;border:0;font-size:19px;
+    width:auto;height:auto;cursor:default;text-align:left;vertical-align:middle}
+
+  /* ボタン一覧の表 */
+  .btns{border-collapse:collapse;width:100%;margin:12px 0 16px}
+  .btns th{
+    background:var(--rule);color:var(--paper-2);
+    font-size:17px;padding:8px 12px;text-align:left;
+  }
+  .btns th:first-child{width:150px}
+  .btns td{
+    border:1px solid #b5ad9d;padding:10px 12px;
+    font-size:18px;line-height:1.75;
+    width:auto;height:auto;cursor:default;text-align:left;vertical-align:middle;
+  }
+  .btns tr:nth-child(even) td{background:#efebe0}
+  .bt{
+    display:inline-flex;align-items:center;justify-content:center;
+    background:var(--paper-2);border:2px solid var(--rule);border-radius:4px;
+    font-weight:600;font-size:17px;
+    min-width:38px;height:38px;padding:0 6px;
+  }
+  .bt.wide2{font-size:15px;padding:0 10px;white-space:nowrap}
+  .sw{
+    display:inline-flex;align-items:center;justify-content:center;
+    width:48px;height:48px;font-size:28px;
+    border:2px solid #8f887a;background:var(--paper-2);
+  }
+  .sw.given{color:var(--given);font-weight:700}
+  .sw.entry{color:var(--entry);font-weight:500}
+  .sw.aid{color:var(--aid);font-weight:600;
+    text-decoration:underline;text-decoration-thickness:3px;text-underline-offset:3px}
+  .sw.bad{color:var(--error);background:#f6d5d2;font-weight:700;
+    text-decoration:line-through;text-decoration-thickness:3px}
+
+  @media (prefers-reduced-motion:reduce){
+    *{animation:none!important;transition:none!important}
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>数独</h1>
+  <button id="help">遊び方</button>
+</header>
+
+<main>
+  <table id="board"></table>
+
+  <aside>
+    <div class="meta">
+      <div><span class="k">時間</span><b id="time">00:00</b></div>
+      <div><span class="k">残り</span><b id="left">0</b></div>
+      <div><span class="k">答え合わせ</span><b id="miss">0</b></div>
+      <div><span class="k">ヒント</span><b id="aids">0</b></div>
+    </div>
+
+    <div class="pad">
+      <button data-n="1">1</button><button data-n="2">2</button><button data-n="3">3</button>
+      <button data-n="4">4</button><button data-n="5">5</button><button data-n="6">6</button>
+      <button data-n="7">7</button><button data-n="8">8</button><button data-n="9">9</button>
+      <button class="wide" data-n="0">消す</button>
+      <button class="wide" id="pen">メモを書く：オフ</button>
+    </div>
+
+    <div class="bar">
+      <button id="check">答え合わせ</button>
+      <button id="hint">ヒント</button>
+      <select id="level">
+        <option value="40">やさしい</option>
+        <option value="46" selected>ふつう</option>
+        <option value="52">むずかしい</option>
+        <option value="56">鬼</option>
+      </select>
+      <button id="new">新しい問題</button>
+      <button id="reveal">降参</button>
+    </div>
+
+    <div class="msg" id="msg"></div>
+  </aside>
+</main>
+
+<div class="veil" id="veil">
+  <div class="card">
+    <h2>完成</h2>
+    <img id="reward" alt="ご褒美画像">
+    <div class="stat" id="stat"></div>
+    <button id="again">もう一問</button>
+  </div>
+</div>
+
+<div class="veil" id="askveil">
+  <div class="card ask">
+    <h2>降参しますか？</h2>
+    <p class="askmsg">答えをすべて表示します。<br>この問題は、ここで終わりになります。</p>
+    <div class="askbtns">
+      <button id="askno">いいえ</button>
+      <button id="askyes">はい</button>
+    </div>
+  </div>
+</div>
+
+<div class="veil" id="helpveil">
+  <div class="card help">
+    <h2>遊び方</h2>
+    <div class="doc">
+      <h3>ボタンの説明</h3>
+      <table class="btns">
+        <tr>
+          <th>ボタン</th><th>できること</th>
+        </tr>
+        <tr>
+          <td><span class="bt">1</span>〜<span class="bt">9</span></td>
+          <td>選んだマスに、その数字を入れます。</td>
+        </tr>
+        <tr>
+          <td><span class="bt wide2">消す</span></td>
+          <td>選んだマスの数字を消します。書き直したいときに使います。</td>
+        </tr>
+        <tr>
+          <td><span class="bt wide2">メモを書く</span></td>
+          <td>オンにすると、小さな数字を仮に書き込めます。「ここは3か7のどちらか」と迷ったときの覚え書きです。もう一度押すとオフに戻ります。</td>
+        </tr>
+        <tr>
+          <td><span class="bt wide2">答え合わせ</span></td>
+          <td>今入れている数字が合っているか調べます。間違っているマスに<b>取り消し線</b>がつきます。<b>押すまでは、合っているか分かりません。</b></td>
+        </tr>
+        <tr>
+          <td><span class="bt wide2">ヒント</span></td>
+          <td>1マスだけ正解を教えます。間違っているマスがあれば、そこを直します。</td>
+        </tr>
+        <tr>
+          <td><span class="bt wide2">やさしい ▾</span></td>
+          <td>問題の難しさを選びます。<b>やさしい・ふつう・むずかしい・鬼</b>の4段階。選ぶとすぐ新しい問題が始まります。</td>
+        </tr>
+        <tr>
+          <td><span class="bt wide2">新しい問題</span></td>
+          <td>今の問題をやめて、次の問題を始めます。</td>
+        </tr>
+        <tr>
+          <td><span class="bt wide2">降参</span></td>
+          <td>答えをすべて表示します。確認が出るので、やめたいときは「いいえ」を押してください。</td>
+        </tr>
+        <tr>
+          <td><span class="bt wide2">遊び方</span></td>
+          <td>この説明を開きます。</td>
+        </tr>
+      </table>
+      <p>数字ボタンに取り消し線がついたら、その数字は9個すべて置き終わったという意味です。</p>
+
+      <h3>数独のルール</h3>
+      <p>タテ9列・ヨコ9行・太線で囲まれた3×3のブロック。この3つすべてで、1から9の数字が1回ずつ入るように埋めます。同じ数字が2つ入ってはいけません。</p>
+
+      <h3>遊びかたの手順</h3>
+      <p><b>1．</b>入れたいマスをクリックします。<br>
+         <b>2．</b>右側の数字ボタンをクリックします。<br>
+         <b>3．</b>直すときは、そのマスをクリックして「消す」。</p>
+
+      <h3>数字の色の意味</h3>
+      <table class="legend">
+        <tr><td><span class="sw given">7</span></td><td>最初から入っている数字（変えられません）</td></tr>
+        <tr><td><span class="sw entry">7</span></td><td>自分で入れた数字</td></tr>
+        <tr><td><span class="sw aid">7</span></td><td>ヒントで入った数字（下線つき・変えられません）</td></tr>
+        <tr><td><span class="sw bad">7</span></td><td>間違い（取り消し線つき）</td></tr>
+      </table>
+      <p>マスを選ぶと、同じ行・列・ブロックに色がつきます。同じ数字のマスにも色がつくので、どこに何があるか探しやすくなります。</p>
+
+      <h3>画面の見かた</h3>
+      <p><b>時間</b>…始めてからの経過時間です。<br>
+         <b>残り</b>…まだ埋まっていないマスの数です。<br>
+         <b>答え合わせ</b>…「答え合わせ」を押した回数です。<br>
+         <b>ヒント</b>…「ヒント」を使った回数です。</p>
+      <p>全部正しく埋まると、ごほうびの絵が出ます。ヒントも答え合わせも使わずに解けると、特別な印がつきます。</p>
+
+      <h3>キーボードでも操作できます</h3>
+      <p>矢印キーでマスを移動／<b>1</b>〜<b>9</b>で数字を入れる／<b>Delete</b>で消す／<b>N</b>でメモの切り替え／<b>H</b>でヒント</p>
+    </div>
+    <button id="helpclose">閉じる</button>
+  </div>
+</div>
+
+<script>
+/* ======================================================================
+   ご褒美画像の差し替え方法
+   ----------------------------------------------------------------------
+   下の REWARDS に、自分の画像のパスを3つ書いてください。
+   クリアするたびに、この中から1枚がランダムで表示されます。
+
+   例1) index.html と同じフォルダに画像を置く場合
+        const REWARDS = ["reward1.png", "reward2.png", "reward3.png"];
+
+   例2) images フォルダにまとめる場合
+        const REWARDS = [
+          "images/reward1.png",
+          "images/reward2.png",
+          "images/reward3.png"
+        ];
+
+   例3) ネット上の画像を使う場合
+        const REWARDS = ["https://example.com/a.png", ...];
+
+   ・枚数は3枚でなくても構いません。増やしても減らしても動きます。
+   ・空 [] のままだと、下のプレースホルダーが表示されます。
+   ====================================================================== */
+const REWARDS = [
+  // "reward1.png",
+  // "reward2.png",
+  // "reward3.png",
+];
+
+// 同じ画像が連続しないようにするか（true = 連続させない）
+const NO_REPEAT = true;
+
+const PLACEHOLDER = n =>
+  "data:image/svg+xml;utf8," + encodeURIComponent(`
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 260">
+    <rect width="400" height="260" fill="#f6f3ea"/>
+    <g stroke="#8f887a" stroke-width="2" stroke-dasharray="8 6" fill="none">
+      <rect x="16" y="16" width="368" height="228"/>
+    </g>
+    <text x="200" y="112" text-anchor="middle" font-family="sans-serif"
+          font-weight="700" font-size="26" fill="#14120f">ごほうび ${n}</text>
+    <text x="200" y="148" text-anchor="middle" font-family="sans-serif"
+          font-size="15" fill="#4a453c">ここに自作の画像が入ります</text>
+  </svg>`);
+
+// 実際に使う画像リスト（未設定ならプレースホルダー3枚）
+const POOL = REWARDS.length ? REWARDS : [1,2,3].map(PLACEHOLDER);
+
+let lastReward = -1;
+function pickReward(){
+  if(POOL.length === 1) return 0;
+  let i;
+  do { i = Math.random()*POOL.length|0; }
+  while(NO_REPEAT && i === lastReward);
+  lastReward = i;
+  return i;
+}
+
+/* ---------- 数独ロジック ---------- */
+const shuffle = a => { for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]];} return a; };
+
+// マス i に v を置けるか調べる。
+// 【前提】i は空マス（g[i]===0）であること。
+// 自分自身を除外していないので、g[i]=v と置いた後に呼ぶと必ず false を返す。
+// 空マス専用と割り切って、除外判定のぶんを省いている。
+function ok(g,i,v){
+  const r=(i/9|0), c=i%9, br=r-r%3, bc=c-c%3;
+  for(let k=0;k<9;k++){
+    if(g[r*9+k]===v) return false;
+    if(g[k*9+c]===v) return false;
+    if(g[(br+(k/3|0))*9 + bc+k%3]===v) return false;
+  }
+  return true;
+}
+
+// 完成盤面をランダムに生成
+function makeFull(){
+  const g=new Array(81).fill(0);
+  (function fill(i){
+    if(i===81) return true;
+    for(const v of shuffle([1,2,3,4,5,6,7,8,9])){
+      if(ok(g,i,v)){ g[i]=v; if(fill(i+1)) return true; g[i]=0; }
+    }
+    return false;
+  })(0);
+  return g;
+}
+
+// 解の個数を数える（2個見つかった時点で打ち切り）
+function countSolutions(g,limit=2){
+  const b=g.slice(); let n=0;
+  (function solve(){
+    let best=-1,bestC=10;
+    for(let i=0;i<81;i++){
+      if(b[i]) continue;
+      let c=0; for(let v=1;v<=9;v++) if(ok(b,i,v)) c++;
+      if(c===0) return false;
+      if(c<bestC){bestC=c;best=i; if(c===1) break;}
+    }
+    if(best===-1){ n++; return n>=limit; }
+    for(let v=1;v<=9;v++){
+      if(ok(b,best,v)){
+        b[best]=v;
+        if(solve()){ b[best]=0; return true; }
+        b[best]=0;
+      }
+    }
+    return false;
+  })();
+  return n;
+}
+
+// 一意解を保証しながらマスを抜く
+function makePuzzle(holes){
+  const full = makeFull();
+  const p = full.slice();
+  let removed = 0;
+  for(const i of shuffle([...Array(81).keys()])){
+    if(removed>=holes) break;
+    const save = p[i];
+    p[i] = 0;
+    if(countSolutions(p) !== 1){ p[i] = save; }   // 一意でなければ戻す
+    else removed++;
+  }
+  return {puzzle:p, answer:full, holes:removed};
+}
+
+/* ---------- 状態 ---------- */
+let PZ, AN, cur=[], notes=[], sel=-1, penMode=false, t0=0, timer=null, done=false;
+let aided=[], aidCount=0;
+let marked=new Set();   // 答え合わせで「間違い」と指摘されたマス
+let checks=0;           // 答え合わせを押した回数
+let warned=false;       // 「全部埋まったが違う」を告げたか（空きが出たら戻す）
+
+const $ = s => document.querySelector(s);
+const board=$("#board"), msg=$("#msg");
+let cells=[];
+
+function build(){
+  board.innerHTML="";
+  cells=[];
+  for(let r=0;r<9;r++){
+    const tr=board.insertRow();
+    for(let c=0;c<9;c++){
+      const td=tr.insertCell();
+      td.tabIndex=0;
+      const i=r*9+c;
+      td.onclick=()=>select(i);
+      td.onfocus=()=>select(i);
+      cells.push(td);
+    }
+  }
+}
+
+function newGame(){
+  const holes = +$("#level").value;
+  msg.textContent="問題を作っています…";
+  msg.className="msg";
+  // 重い処理の前に描画を反映
+  setTimeout(()=>{
+    const g = makePuzzle(holes);
+    PZ=g.puzzle; AN=g.answer;
+    cur=PZ.slice();
+    notes=Array.from({length:81},()=>new Set());
+    aided=new Array(81).fill(false);
+    marked=new Set();
+    sel=-1; aidCount=0; checks=0; done=false; warned=false;
+    $("#veil").classList.remove("show");
+    $("#askveil").classList.remove("show");
+    $("#miss").textContent="0";
+    $("#aids").textContent="0";
+    $("#hint").disabled=false;
+    $("#check").disabled=false;
+    msg.textContent="";
+    t0=Date.now();
+    clearInterval(timer);
+    timer=setInterval(tick,1000);
+    tick();
+    render();
+  },20);
+}
+
+function tick(){
+  const s=(Date.now()-t0)/1000|0;
+  $("#time").textContent=String(s/60|0).padStart(2,"0")+":"+String(s%60).padStart(2,"0");
+}
+
+function select(i){ sel=i; render(); }
+
+function render(){
+  const sr = sel<0?-1:(sel/9|0), sc = sel<0?-1:sel%9;
+  const sv = sel<0?0:cur[sel];
+  let left=0;
+
+  cells.forEach((td,i)=>{
+    const v=cur[i];
+    if(!v) left++;
+    td.className="";
+    td.textContent="";
+
+    // ハイライト
+    if(sel>=0){
+      const r=i/9|0, c=i%9;
+      const sameBox = (r-r%3)===(sr-sr%3) && (c-c%3)===(sc-sc%3);
+      if(r===sr||c===sc||sameBox) td.classList.add("peer");
+      if(sv && v===sv) td.classList.add("same");
+      if(i===sel) td.classList.add("sel");
+    }
+
+    if(v){
+      td.textContent=v;
+      if(PZ[i]) td.classList.add("given");
+      else if(aided[i]) td.classList.add("aid");
+      else{
+        td.classList.add("entry");
+        // 赤くするのは「答え合わせ」で指摘されたマスだけ
+        if(marked.has(i)) td.classList.add("bad");
+      }
+    } else if(notes[i] && notes[i].size){
+      const d=document.createElement("div");
+      d.className="notes";
+      for(let n=1;n<=9;n++){
+        const s=document.createElement("span");
+        s.textContent = notes[i].has(n)?n:"";
+        d.appendChild(s);
+      }
+      td.appendChild(d);
+    }
+  });
+
+  $("#left").textContent=left;
+  paintPad();
+  if(left>0) warned=false;          // 空きが出たら、次に埋まったときまた知らせる
+  if(left===0 && !done) finish();
+}
+
+// 盤面に9個そろった数字のボタンを「使い切り」表示にする
+function paintPad(){
+  const tally=new Array(10).fill(0);
+  for(let i=0;i<81;i++){
+    // 盤面に置かれている数を数えるだけ。正解かどうかは見ない
+    // （正解だけ数えると、答え合わせ前に正誤が漏れてしまう）
+    if(cur[i]) tally[cur[i]]++;
+  }
+  document.querySelectorAll(".pad button[data-n]").forEach(b=>{
+    const n=+b.dataset.n;
+    if(n===0) return;
+    b.classList.toggle("used", tally[n]===9);
+  });
+}
+
+function put(n){
+  if(sel<0||done) return;
+  if(PZ[sel]){ flash("最初から入っている数字は変えられません"); return; }
+  if(aided[sel]){ flash("ヒントで埋めたマスは変えられません"); return; }
+
+  if(n===0){ cur[sel]=0; notes[sel].clear(); marked.delete(sel); render(); return; }
+
+  if(penMode){
+    if(cur[sel]) return;
+    notes[sel].has(n) ? notes[sel].delete(n) : notes[sel].add(n);
+    render(); return;
+  }
+
+  cur[sel]=n;
+  notes[sel].clear();
+  marked.delete(sel);   // 書き直したら指摘は消す（正解かどうかはまだ教えない）
+  render();
+}
+
+function flash(t){
+  msg.textContent=t; msg.className="msg err";
+  setTimeout(()=>{ if(msg.textContent===t){msg.textContent=""; msg.className="msg";} },1600);
+}
+
+function finish(){
+  if(done) return;   // 二重に呼ばれても安全なように、呼ばれた側で守る
+  const wrong = cur.reduce((n,v,i)=> n + (v!==AN[i]?1:0), 0);
+
+  // 全部埋まったが間違いがある：黙って何も起きないと理由が分からないので伝える
+  if(wrong){
+    if(!warned){
+      warned = true;
+      flash(`全部埋まりましたが、${wrong} 個違います。「答え合わせ」でどこか分かります`);
+    }
+    return;
+  }
+
+  done=true;
+  clearInterval(timer);
+  $("#hint").disabled=true;
+  $("#check").disabled=true;
+  $("#reward").src = POOL[pickReward()];
+  cells.forEach((td,i)=>setTimeout(()=>td.classList.add("done"), (i%9+(i/9|0))*35));
+  const s=(Date.now()-t0)/1000|0;
+  $("#stat").textContent =
+    `タイム ${String(s/60|0).padStart(2,"0")}:${String(s%60).padStart(2,"0")}`
+    + `　／　答え合わせ ${checks} 回`
+    + `　／　ヒント ${aidCount} 回`
+    + (aidCount===0 && checks===0 ? "　★ 完全自力" : "");
+  setTimeout(()=>$("#veil").classList.add("show"), 700);
+}
+
+/* ---------- 操作 ---------- */
+$("#new").onclick=newGame;
+$("#again").onclick=newGame;
+$("#level").onchange=newGame;
+
+$("#hint").onclick=()=>{
+  if(done) return;
+
+  // 埋める対象を決める：選択中の空きマス、なければ空きマスから1つ選ぶ
+  let i = -1;
+  if(sel>=0 && !PZ[sel] && !aided[sel] && cur[sel]!==AN[sel]) {
+    i = sel;
+  } else {
+    // 間違って入力されているマスを優先、次に空きマス
+    const wrong = [];
+    const empty = [];
+    for(let k=0;k<81;k++){
+      if(PZ[k]||aided[k]) continue;
+      if(!cur[k]) empty.push(k);
+      else if(cur[k]!==AN[k]) wrong.push(k);
+    }
+    const pool = wrong.length ? wrong : empty;
+    if(!pool.length){ flash("埋めるマスがありません"); return; }
+    i = pool[Math.random()*pool.length|0];
+  }
+
+  cur[i] = AN[i];
+  notes[i].clear();
+  aided[i] = true;
+  aidCount++;
+  $("#aids").textContent = aidCount;
+  sel = i;
+  render();
+  cells[i].classList.add("reveal");
+};
+
+$("#check").onclick=()=>{
+  if(done) return;
+
+  marked = new Set();
+  for(let i=0;i<81;i++){
+    if(PZ[i]||aided[i]) continue;
+    if(cur[i] && cur[i]!==AN[i]) marked.add(i);
+  }
+  checks++;
+  $("#miss").textContent = checks;
+
+  const filled = cur.filter(v=>v).length;
+  render();
+
+  if(marked.size===0){
+    flashOK(filled===81 ? "全部合っています" : "ここまで全部合っています");
+  }else{
+    flash(`間違いが ${marked.size} 個あります（赤いマス）`);
+  }
+};
+function flashOK(t){
+  msg.textContent=t; msg.className="msg";
+  setTimeout(()=>{ if(msg.textContent===t) msg.textContent=""; },1600);
+}
+
+$("#reveal").onclick=()=>{
+  if(done) return;
+  $("#askveil").classList.add("show");
+};
+$("#askno").onclick=()=>$("#askveil").classList.remove("show");
+$("#askveil").onclick=e=>{ if(e.target===$("#askveil")) $("#askveil").classList.remove("show"); };
+
+$("#askyes").onclick=()=>{
+  $("#askveil").classList.remove("show");
+  cur=AN.slice();
+  notes=Array.from({length:81},()=>new Set());
+  marked=new Set();
+  done=true;
+  $("#hint").disabled=true;
+  $("#check").disabled=true;
+  clearInterval(timer);
+  render();
+  msg.textContent="答えを表示しました。「新しい問題」を押すと、次の問題が始まります。";
+  msg.className="msg";
+};
+
+$("#pen").onclick=togglePen;
+
+/* --- 遊び方 --- */
+$("#help").onclick=()=>$("#helpveil").classList.add("show");
+$("#helpclose").onclick=()=>$("#helpveil").classList.remove("show");
+$("#helpveil").onclick=e=>{ if(e.target===$("#helpveil")) $("#helpveil").classList.remove("show"); };
+function togglePen(){
+  penMode=!penMode;
+  $("#pen").textContent = "メモを書く：" + (penMode?"オン":"オフ");
+  $("#pen").classList.toggle("on", penMode);
+}
+
+document.querySelectorAll(".pad button[data-n]").forEach(b=>{
+  b.onclick=()=>put(+b.dataset.n);
+});
+
+document.addEventListener("keydown",e=>{
+  // 「遊び方」を開いている間は、Escで閉じるだけ。盤面は触らせない
+  if($("#helpveil").classList.contains("show")){
+    if(e.key==="Escape") $("#helpveil").classList.remove("show");
+    return;
+  }
+  // 降参の確認中も同じ
+  if($("#askveil").classList.contains("show")){
+    if(e.key==="Escape") $("#askveil").classList.remove("show");
+    return;
+  }
+  if($("#veil").classList.contains("show")) return;
+
+  if(e.key>="1"&&e.key<="9"){ put(+e.key); e.preventDefault(); return; }
+  if(e.key==="0"||e.key==="Backspace"||e.key==="Delete"){ put(0); e.preventDefault(); return; }
+  if(e.key.toLowerCase()==="n"){ togglePen(); return; }
+  if(e.key.toLowerCase()==="h"){ $("#hint").click(); return; }
+  const move={ArrowUp:-9,ArrowDown:9,ArrowLeft:-1,ArrowRight:1}[e.key];
+  if(move!==undefined && sel>=0){
+    let i=sel+move;
+    if(i>=0&&i<81 && !(Math.abs(move)===1 && (i/9|0)!==(sel/9|0))){ cells[i].focus(); }
+    e.preventDefault();
+  }
+});
+
+/* ---------- 起動 ---------- */
+build();
+newGame();
+</script>
+</body>
+</html>
